@@ -2,6 +2,7 @@ package gospice
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"os"
 	"testing"
@@ -32,6 +33,75 @@ func readCount(reader array.RecordReader, err error) (int64, error) {
 		return 0, fmt.Errorf("expected 1 row, got %d", rows)
 	}
 	return count, nil
+}
+
+// readFirstScalar returns the first cell of a single-row result.
+func readFirstScalar(reader array.RecordReader, queryErr error) (any, bool, error) {
+	if queryErr != nil {
+		return nil, false, queryErr
+	}
+	defer reader.Release()
+	rows := 0
+	var value any
+	isNull := false
+	for reader.Next() {
+		record := reader.RecordBatch()
+		if record.NumCols() < 1 {
+			return nil, false, fmt.Errorf("expected at least 1 column, got %d", record.NumCols())
+		}
+		for i := 0; i < int(record.NumRows()); i++ {
+			rows++
+			if record.Column(0).IsNull(i) {
+				value, isNull = nil, true
+				continue
+			}
+			value, isNull = record.Column(0).GetOneForMarshal(i), false
+		}
+	}
+	if err := reader.Err(); err != nil {
+		return nil, false, err
+	}
+	if rows != 1 {
+		return nil, false, fmt.Errorf("expected 1 row, got %d", rows)
+	}
+	return value, isNull, nil
+}
+
+func testTypedNullParameters(t *testing.T, spice *SpiceClient) {
+	t.Helper()
+	ctx := context.Background()
+	tests := []struct {
+		name     string
+		sql      string
+		param    any
+		wantNull bool
+		want     string
+	}{
+		{"nil *int64", "SELECT coalesce($1, 7)", (*int64)(nil), false, "7"},
+		{"sql.NullInt64", "SELECT coalesce($1, 7)", sql.NullInt64{}, false, "7"},
+		{"sql.NullString", "SELECT coalesce($1, 'fallback')", sql.NullString{}, false, "fallback"},
+		{"sql.NullTime", "SELECT $1", sql.NullTime{}, true, ""},
+		{"sql.Null[int32]", "SELECT coalesce($1, CAST(7 AS INT))", sql.Null[int32]{}, false, "7"},
+		{"nil *string", "SELECT coalesce($1, 'fallback')", (*string)(nil), false, "fallback"},
+		{"Param over nil *int64", "SELECT coalesce($1, 7)", NewParam((*int64)(nil)), false, "7"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, isNull, err := readFirstScalar(spice.SqlWithParams(ctx, tt.sql, tt.param))
+			if err != nil {
+				t.Fatalf("SqlWithParams(%q, %T): %v", tt.sql, tt.param, err)
+			}
+			if isNull != tt.wantNull {
+				t.Fatalf("null = %v, want %v (value %v)", isNull, tt.wantNull, got)
+			}
+			if tt.wantNull {
+				return
+			}
+			if fmt.Sprint(got) != tt.want {
+				t.Fatalf("value = %v (%T), want %s", got, got, tt.want)
+			}
+		})
+	}
 }
 
 // TestADBCCloudBasicQuery tests basic ADBC query functionality against Spice Cloud
@@ -212,6 +282,10 @@ func TestADBCCloudBasicQuery(t *testing.T) {
 		if recordCount == 0 {
 			t.Log("Note: Query returned 0 rows, which is valid if no data matches the criteria")
 		}
+	})
+
+	t.Run("Cloud - Typed NULL parameters", func(t *testing.T) {
+		testTypedNullParameters(t, spice)
 	})
 }
 
@@ -492,6 +566,10 @@ func TestADBCLocalParameterizedQuery(t *testing.T) {
 		if got != want {
 			t.Errorf("expected %d trips longer than 30 minutes, got %d", want, got)
 		}
+	})
+
+	t.Run("Local - Typed NULL parameters", func(t *testing.T) {
+		testTypedNullParameters(t, spice)
 	})
 }
 
