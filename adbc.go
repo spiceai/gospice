@@ -514,12 +514,16 @@ func (c *SpiceClient) bindParameters(client *ADBCClient, stmt adbc.Statement, pa
 		}
 	}
 
-	// Build Arrow schema and record for parameters
+	// Build Arrow schema and record for parameters.
+	// Parameter columns must be nullable: a typed NULL (nil *int64,
+	// sql.NullInt64{}, ...) is stored as a null slot, and FlightSQL rejects an
+	// IPC RecordBatch whose schema marks the column non-nullable.
 	fields := make([]arrow.Field, len(params))
 	for i := range params {
 		fields[i] = arrow.Field{
-			Name: fmt.Sprintf("$%d", i+1),
-			Type: types[i],
+			Name:     fmt.Sprintf("$%d", i+1),
+			Type:     types[i],
+			Nullable: true,
 		}
 	}
 
