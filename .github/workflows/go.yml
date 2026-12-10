@@ -25,6 +25,15 @@ jobs:
         with:
           go-version: ${{ matrix.go-version }}
 
+      # Fail if go.mod or go.sum is stale (`go mod tidy -diff`), or if a
+      # downloaded module does not match its go.sum hash (`go mod verify`).
+      # Linux only: the result does not depend on the OS.
+      - name: Verify go.mod and go.sum
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          go mod tidy -diff
+          go mod verify
+
       - name: Vet
         run: go vet -v ./...
 
