@@ -1,16 +1,9 @@
 # Fails when .github/workflows/actions.lock is out of sync with the
 # workflows or a locked pin no longer verifies upstream.
 #
-# Workflows pin each action to a full commit SHA with its release tag in a
-# comment (`uses: owner/repo@<sha> # vX.Y.Z`); the lockfile records the same
-# commit and the action repository's identity. After adding a workflow or
-# changing any `uses:`:
-#   gh extension install github/gh-actions-lock --pin v0.4.1   # once
-#   gh actions-lock            # adds lockfile entries, but rewrites SHA pins to tags
-#   git diff -- '.github/workflows/*.yml'
-#                              # set each rewritten `uses:` back to `@<sha> # <tag>`,
-#                              # with the commit the lockfile records for that tag
-#   gh actions-lock --verify   # expect only sha-as-ref warnings
+# After adding a workflow or changing any `uses:`, regenerate the lockfile:
+#   gh extension install github/gh-actions-lock
+#   gh actions-lock
 # See https://github.com/github/gh-actions-lock
 
 name: verify-lockfile
@@ -36,7 +29,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - run: gh extension install github/gh-actions-lock --pin v0.4.1
