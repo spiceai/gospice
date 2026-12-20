@@ -90,3 +90,81 @@ func TestRefreshDatasetApiKeyHeader(t *testing.T) {
 		})
 	}
 }
+
+func TestRefreshDatasetSendsTheNameAsOnePathSegment(t *testing.T) {
+	// '?', '#' and spaces in a name are escaped, never read as URL syntax.
+	tests := []struct {
+		dataset string
+		want    string
+	}{
+		{"orders", "/v1/datasets/orders/acceleration/refresh"},
+		{"orders?x", "/v1/datasets/orders%3Fx/acceleration/refresh"},
+		{"orders#x", "/v1/datasets/orders%23x/acceleration/refresh"},
+		{"my orders", "/v1/datasets/my%20orders/acceleration/refresh"},
+		{"spice.public.orders", "/v1/datasets/spice.public.orders/acceleration/refresh"},
+		{"données", "/v1/datasets/donn%C3%A9es/acceleration/refresh"},
+		{"a..b", "/v1/datasets/a..b/acceleration/refresh"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.dataset, func(t *testing.T) {
+			var got string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				got = r.URL.EscapedPath()
+				w.WriteHeader(http.StatusCreated)
+			}))
+			t.Cleanup(server.Close)
+
+			spice := NewSpiceClient()
+			if err := WithHttpAddress(server.URL)(spice); err != nil {
+				t.Fatalf("error setting http address: %v", err)
+			}
+
+			if err := spice.RefreshDataset(context.Background(), tt.dataset, nil); err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got != tt.want {
+				t.Errorf("request path = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRefreshDatasetRejectsNamesThatWouldChangeTheRoute(t *testing.T) {
+	// Before, "orders/acceleration/refresh#" was formatted into the path, the
+	// fragment dropped, and the POST refreshed orders and returned nil.
+	names := []string{
+		"",
+		".",
+		"..",
+		"orders/acceleration/refresh#",
+		"../datasets/orders/acceleration/refresh?",
+		"orders/cdc",
+		`orders\cdc`,
+		"orders%2Fcdc",
+		"orders_\xff",
+	}
+
+	for _, name := range names {
+		t.Run(name, func(t *testing.T) {
+			requests := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests++
+				w.WriteHeader(http.StatusCreated)
+			}))
+			t.Cleanup(server.Close)
+
+			spice := NewSpiceClient()
+			if err := WithHttpAddress(server.URL)(spice); err != nil {
+				t.Fatalf("error setting http address: %v", err)
+			}
+
+			if err := spice.RefreshDataset(context.Background(), name, nil); err == nil {
+				t.Fatalf("RefreshDataset(%q) returned nil, want an error", name)
+			}
+			if requests != 0 {
+				t.Errorf("RefreshDataset(%q) sent %d request(s), want 0", name, requests)
+			}
+		})
+	}
+}

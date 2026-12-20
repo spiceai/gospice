@@ -123,6 +123,9 @@ func TestBindParametersAcceptsNullableAndNamedValues(t *testing.T) {
 			if !arrow.TypeEqual(got.fields[0].Type, tt.wantType) {
 				t.Fatalf("type = %v, want %v", got.fields[0].Type, tt.wantType)
 			}
+			if !got.fields[0].Nullable {
+				t.Fatalf("Nullable = false, want true")
+			}
 			if got.nulls[0] != tt.wantNull {
 				t.Fatalf("null = %v, want %v", got.nulls[0], tt.wantNull)
 			}
@@ -150,6 +153,9 @@ func TestBindParametersKeepsSupportedValuesUnchanged(t *testing.T) {
 	for i, field := range got.fields {
 		if !arrow.TypeEqual(field.Type, want[i]) {
 			t.Errorf("parameter %d type = %v, want %v", i, field.Type, want[i])
+		}
+		if !field.Nullable {
+			t.Errorf("parameter %d Nullable = false, want true", i)
 		}
 	}
 }
