@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync/atomic"
 
 	"github.com/apache/arrow-go/v18/arrow/array"
 	"github.com/apache/arrow-go/v18/arrow/flight"
@@ -53,8 +54,16 @@ func queryInternal(ctx context.Context, client flight.Client, sql string) (array
 	if client == nil {
 		return nil, fmt.Errorf("flight client is not initialized")
 	}
-	queryCtx := ctx
+	queryCtx, cancel := context.WithCancel(ctx)
+	rdr, err := doGet(queryCtx, client, sql)
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	return newStreamRecordReader(rdr, cancel), nil
+}
 
+func doGet(queryCtx context.Context, client flight.Client, sql string) (array.RecordReader, error) {
 	fd := &flight.FlightDescriptor{
 		Type: flight.DescriptorCMD,
 		Cmd:  []byte(sql),
@@ -87,4 +96,41 @@ func queryInternal(ctx context.Context, client flight.Client, sql string) (array
 	}
 
 	return rdr, nil
+}
+
+// streamRecordReader ends the DoGet stream a reader reads from when the reader
+// is done with it: at the end of the stream, or when the last reference is
+// released. gRPC frees a client stream only when it is read to its end or its
+// context is cancelled, so a caller that stops reading early would otherwise
+// leave the stream, and the query behind it, open for as long as ctx lives.
+type streamRecordReader struct {
+	array.RecordReader
+	cancel context.CancelFunc
+	refs   atomic.Int64
+}
+
+func newStreamRecordReader(rdr array.RecordReader, cancel context.CancelFunc) *streamRecordReader {
+	r := &streamRecordReader{RecordReader: rdr, cancel: cancel}
+	r.refs.Store(1)
+	return r
+}
+
+func (r *streamRecordReader) Next() bool {
+	if r.RecordReader.Next() {
+		return true
+	}
+	r.cancel()
+	return false
+}
+
+func (r *streamRecordReader) Retain() {
+	r.refs.Add(1)
+	r.RecordReader.Retain()
+}
+
+func (r *streamRecordReader) Release() {
+	r.RecordReader.Release()
+	if r.refs.Add(-1) == 0 {
+		r.cancel()
+	}
 }
