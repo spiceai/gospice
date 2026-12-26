@@ -148,7 +148,9 @@ func (c *SpiceClient) doNsqlRequest(ctx context.Context, req *NsqlRequest, opera
 		return nil, fmt.Errorf("error creating request: %w", err)
 	}
 
-	httpReq = httpReq.WithContext(c.traceHttpRequest(ctx, operation, httpReq))
+	ctx, span := c.traceHttpRequest(ctx, operation, httpReq)
+	defer span.End()
+	httpReq = httpReq.WithContext(ctx)
 
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Accept", accept)

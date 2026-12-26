@@ -36,8 +36,10 @@ func (c *SpiceClient) tracer() trace.Tracer {
 	return GetOrCreateTracer("github.com/spiceai/gospice")
 }
 
-func (c *SpiceClient) traceHttpRequest(ctx context.Context, spanName string, req *http.Request) context.Context {
-	ctx, _ = c.tracer().Start(ctx, spanName)
+// traceHttpRequest starts a span for an HTTP call and injects it into the
+// request's headers. The caller ends the span once it has read the response.
+func (c *SpiceClient) traceHttpRequest(ctx context.Context, spanName string, req *http.Request) (context.Context, trace.Span) {
+	ctx, span := c.tracer().Start(ctx, spanName)
 	otel.GetTextMapPropagator().Inject(ctx, propagation.HeaderCarrier(req.Header))
-	return ctx
+	return ctx, span
 }
