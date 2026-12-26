@@ -94,7 +94,9 @@ func (c *SpiceClient) ListActiveQueries(ctx context.Context) ([]ActiveQuery, err
 		return nil, fmt.Errorf("error creating request: %w", err)
 	}
 
-	req = req.WithContext(c.traceHttpRequest(ctx, "ListActiveQueries", req))
+	ctx, span := c.traceHttpRequest(ctx, "ListActiveQueries", req)
+	defer span.End()
+	req = req.WithContext(ctx)
 
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("user-agent", c.userAgent)
@@ -156,7 +158,9 @@ func (c *SpiceClient) CancelActiveQuery(ctx context.Context, queryID string) err
 		return fmt.Errorf("error creating request: %w", err)
 	}
 
-	req = req.WithContext(c.traceHttpRequest(ctx, "CancelActiveQuery", req))
+	ctx, span := c.traceHttpRequest(ctx, "CancelActiveQuery", req)
+	defer span.End()
+	req = req.WithContext(ctx)
 
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("user-agent", c.userAgent)

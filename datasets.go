@@ -55,7 +55,9 @@ func (c *SpiceClient) RefreshDataset(ctx context.Context, dataset string, opts *
 		return fmt.Errorf("error creating request: %w", err)
 	}
 
-	req = req.WithContext(c.traceHttpRequest(ctx, "RefreshDataset", req))
+	ctx, span := c.traceHttpRequest(ctx, "RefreshDataset", req)
+	defer span.End()
+	req = req.WithContext(ctx)
 
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("user-agent", c.userAgent)

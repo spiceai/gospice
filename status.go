@@ -48,7 +48,9 @@ func (c *SpiceClient) RuntimeStatus(ctx context.Context) ([]ConnectionDetails, e
 		return nil, fmt.Errorf("error creating request: %w", err)
 	}
 
-	req = req.WithContext(c.traceHttpRequest(ctx, "RuntimeStatus", req))
+	ctx, span := c.traceHttpRequest(ctx, "RuntimeStatus", req)
+	defer span.End()
+	req = req.WithContext(ctx)
 
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("user-agent", c.userAgent)

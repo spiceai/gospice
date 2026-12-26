@@ -122,7 +122,9 @@ func (c *SpiceClient) Search(ctx context.Context, req *SearchRequest) (*SearchRe
 		return nil, fmt.Errorf("error creating request: %w", err)
 	}
 
-	httpReq = httpReq.WithContext(c.traceHttpRequest(ctx, "Search", httpReq))
+	ctx, span := c.traceHttpRequest(ctx, "Search", httpReq)
+	defer span.End()
+	httpReq = httpReq.WithContext(ctx)
 
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("user-agent", c.userAgent)
