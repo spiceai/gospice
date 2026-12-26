@@ -334,9 +334,9 @@ func (c *SpiceClient) execADBCWithBackoff(ctx context.Context, client *ADBCClien
 		var err error
 		rdr, err = c.queryADBCWithParams(ctx, client, sql, params...)
 		if err != nil {
-			st, ok := status.FromError(err)
+			code, ok := adbcGRPCCode(err)
 			if ok {
-				switch st.Code() {
+				switch code {
 				case codes.Unavailable, codes.Unknown, codes.DeadlineExceeded, codes.Aborted, codes.Internal:
 					return err
 				}
@@ -356,6 +356,24 @@ func (c *SpiceClient) execADBCWithBackoff(ctx context.Context, client *ADBCClien
 	}
 
 	return rdr, nil
+}
+
+// adbcGRPCCode returns the gRPC code behind err. The Flight SQL ADBC driver
+// reports a failed RPC as an adbc.Error that carries the gRPC code in
+// VendorCode, which status.FromError does not see.
+func adbcGRPCCode(err error) (codes.Code, bool) {
+	var adbcErr adbc.Error
+	if errors.As(err, &adbcErr) {
+		return codes.Code(adbcErr.VendorCode), true
+	}
+	var adbcErrPtr *adbc.Error
+	if errors.As(err, &adbcErrPtr) && adbcErrPtr != nil {
+		return codes.Code(adbcErrPtr.VendorCode), true
+	}
+	if st, ok := status.FromError(err); ok {
+		return st.Code(), true
+	}
+	return codes.Unknown, false
 }
 
 // isADBCAuthError reports whether err indicates the ADBC connection's
