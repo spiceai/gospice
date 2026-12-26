@@ -607,9 +607,7 @@ func (c *SpiceClient) createClient(address string, systemCertPool *x509.CertPool
 			grpc.MaxCallRecvMsgSize(MAX_MESSAGE_SIZE_BYTES),
 			grpc.MaxCallSendMsgSize(MAX_MESSAGE_SIZE_BYTES),
 		),
-		grpc.WithUnaryInterceptor(FlightHeadersInterceptor(map[string]string{
-			"user-agent": c.userAgent,
-		})),
+		grpc.WithUserAgent(c.userAgent),
 	}
 	if c.waitForReady {
 		grpcDialOpts = append(grpcDialOpts, grpc.WithDefaultCallOptions(grpc.WaitForReady(true)))
