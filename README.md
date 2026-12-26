@@ -303,6 +303,8 @@ set, still takes precedence for such an address. A Flight address with no networ
 (`unix:` or `unix-abstract:` sockets) or with a scheme the Flight client does not dial
 (such as `grpc+tcp://`) derives no HTTP endpoint, so HTTP calls fail until you pass
 `WithHttpAddress`. Pass `WithHttpAddress` when the runtime serves HTTP somewhere else.
+The HTTP address may end in a slash: `http://127.0.0.1:8090/` and `http://127.0.0.1:8090`
+reach the same runtime.
 
 ### Runtime Status
 

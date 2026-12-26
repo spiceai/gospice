@@ -41,11 +41,15 @@ func loadConfig(httpEnv, httpDefault, flightEnv, flightDefault string) ClientCon
 	_, httpUrlFromEnv := os.LookupEnv(httpEnv)
 	_, flightUrlFromEnv := os.LookupEnv(flightEnv)
 	return ClientConfig{
-		HttpUrl:          getEnvOrDefault(httpEnv, httpDefault),
+		HttpUrl:          trimTrailingSlashes(getEnvOrDefault(httpEnv, httpDefault)),
 		FlightUrl:        getEnvOrDefault(flightEnv, flightDefault),
 		httpUrlFromEnv:   httpUrlFromEnv,
 		flightUrlFromEnv: flightUrlFromEnv,
 	}
+}
+
+func trimTrailingSlashes(url string) string {
+	return strings.TrimRight(url, "/")
 }
 
 func getEnvOrDefault(key string, defaultValue string) string {
