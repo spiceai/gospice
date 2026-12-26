@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/apache/arrow-adbc/go/adbc"
 	"github.com/apache/arrow-go/v18/arrow/flight"
 	"github.com/cenkalti/backoff/v4"
 	"google.golang.org/grpc/codes"
@@ -411,5 +412,70 @@ func testAsyncActionNotRetried(t *testing.T, svc *flakyActionFlight) {
 	}
 	if got := svc.calls.Load(); got != 1 {
 		t.Fatalf("server saw %d DoAction calls, want 1 (no replay after a partial response)", got)
+	}
+}
+
+// failingActionFlight fails every DoAction, the RPC that prepares a
+// parameterized statement, with code.
+type failingActionFlight struct {
+	flight.BaseFlightServer
+	code  codes.Code
+	calls atomic.Int32
+}
+
+func (s *failingActionFlight) DoAction(*flight.Action, flight.FlightService_DoActionServer) error {
+	s.calls.Add(1)
+	return status.Error(s.code, "action failed")
+}
+
+// SqlWithParams retries a transient failure SetMaxRetries times, as Sql does,
+// and makes one attempt for a failure that a retry cannot fix.
+func TestSetMaxRetriesCoversSqlWithParams(t *testing.T) {
+	tests := []struct {
+		name       string
+		code       codes.Code
+		maxRetries *uint
+		want       int32
+	}{
+		{name: "unavailable with default retries", code: codes.Unavailable, want: 1 + defaultMaxRetries},
+		{name: "internal with two retries", code: codes.Internal, maxRetries: ptr(uint(2)), want: 3},
+		{name: "unavailable with retries disabled", code: codes.Unavailable, maxRetries: ptr(uint(0)), want: 1},
+		{name: "invalid argument is not retried", code: codes.InvalidArgument, want: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			svc := &failingActionFlight{code: tt.code}
+			srv := flight.NewServerWithMiddleware(nil)
+			srv.RegisterFlightService(svc)
+			if err := srv.Init("127.0.0.1:0"); err != nil {
+				t.Fatalf("start flight server: %v", err)
+			}
+			go func() { _ = srv.Serve() }()
+			t.Cleanup(srv.Shutdown)
+
+			c := NewSpiceClient()
+			defer func() { _ = c.Close() }()
+			if tt.maxRetries != nil {
+				c.SetMaxRetries(*tt.maxRetries)
+			}
+			if err := c.Init(WithFlightAddress("grpc://" + srv.Addr().String())); err != nil {
+				t.Fatalf("Init: %v", err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+
+			before := svc.calls.Load()
+			_, err := c.SqlWithParams(ctx, "SELECT $1", int64(1))
+			if err == nil {
+				t.Fatal("SqlWithParams succeeded against a server that fails every prepare")
+			}
+			var adbcErr adbc.Error
+			if !errors.As(err, &adbcErr) || codes.Code(adbcErr.VendorCode) != tt.code {
+				t.Errorf("SqlWithParams error = %v, want an adbc.Error carrying %v", err, tt.code)
+			}
+			if got := svc.calls.Load() - before; got != tt.want {
+				t.Errorf("SqlWithParams made %d attempts, want %d: %v", got, tt.want, err)
+			}
+		})
 	}
 }
