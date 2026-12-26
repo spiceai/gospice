@@ -2,6 +2,8 @@ package gospice
 
 import (
 	"context"
+	"errors"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -117,6 +119,44 @@ func TestSqlReaderEndsStream(t *testing.T) {
 			}
 		case <-time.After(5 * time.Second):
 			t.Fatal("the server was still sending batches 5s after the last reference was released")
+		}
+	})
+
+	t.Run("and keeps the Flight reader's own methods", func(t *testing.T) {
+		srv, spice := startBatchServer(t, 2)
+
+		rdr, err := spice.Sql(context.Background(), "SELECT n FROM small")
+		if err != nil {
+			t.Fatalf("Sql: %v", err)
+		}
+		defer rdr.Release()
+
+		flightReader, ok := rdr.(interface {
+			Read() (arrow.RecordBatch, error)
+			Chunk() flight.StreamChunk
+			LatestAppMetadata() []byte
+			LatestFlightDescriptor() *flight.FlightDescriptor
+		})
+		if !ok {
+			t.Fatalf("%T has lost a method of *flight.Reader", rdr)
+		}
+
+		var rows int64
+		for {
+			rec, err := flightReader.Read()
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			if err != nil {
+				t.Fatalf("Read: %v", err)
+			}
+			rows += rec.NumRows()
+		}
+		if rows != 2*8192 {
+			t.Fatalf("got %d rows, want %d", rows, 2*8192)
+		}
+		if err := <-srv.doGetDone; err != nil {
+			t.Fatalf("the server saw the stream end with %v, want a clean end", err)
 		}
 	})
 

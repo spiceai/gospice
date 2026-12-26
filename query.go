@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 	"github.com/apache/arrow-go/v18/arrow/flight"
 	"github.com/cenkalti/backoff/v4"
@@ -63,7 +64,7 @@ func queryInternal(ctx context.Context, client flight.Client, sql string) (array
 	return newStreamRecordReader(rdr, cancel), nil
 }
 
-func doGet(queryCtx context.Context, client flight.Client, sql string) (array.RecordReader, error) {
+func doGet(queryCtx context.Context, client flight.Client, sql string) (*flight.Reader, error) {
 	fd := &flight.FlightDescriptor{
 		Type: flight.DescriptorCMD,
 		Cmd:  []byte(sql),
@@ -103,33 +104,45 @@ func doGet(queryCtx context.Context, client flight.Client, sql string) (array.Re
 // released. gRPC frees a client stream only when it is read to its end or its
 // context is cancelled, so a caller that stops reading early would otherwise
 // leave the stream, and the query behind it, open for as long as ctx lives.
+//
+// It embeds the Flight reader, so the methods that reader has beyond
+// array.RecordReader (Read, Chunk, LatestAppMetadata, LatestFlightDescriptor)
+// stay reachable through an interface assertion.
 type streamRecordReader struct {
-	array.RecordReader
+	*flight.Reader
 	cancel context.CancelFunc
 	refs   atomic.Int64
 }
 
-func newStreamRecordReader(rdr array.RecordReader, cancel context.CancelFunc) *streamRecordReader {
-	r := &streamRecordReader{RecordReader: rdr, cancel: cancel}
+func newStreamRecordReader(rdr *flight.Reader, cancel context.CancelFunc) *streamRecordReader {
+	r := &streamRecordReader{Reader: rdr, cancel: cancel}
 	r.refs.Store(1)
 	return r
 }
 
 func (r *streamRecordReader) Next() bool {
-	if r.RecordReader.Next() {
+	if r.Reader.Next() {
 		return true
 	}
 	r.cancel()
 	return false
 }
 
+func (r *streamRecordReader) Read() (arrow.RecordBatch, error) {
+	rec, err := r.Reader.Read()
+	if err != nil {
+		r.cancel()
+	}
+	return rec, err
+}
+
 func (r *streamRecordReader) Retain() {
 	r.refs.Add(1)
-	r.RecordReader.Retain()
+	r.Reader.Retain()
 }
 
 func (r *streamRecordReader) Release() {
-	r.RecordReader.Release()
+	r.Reader.Release()
 	if r.refs.Add(-1) == 0 {
 		r.cancel()
 	}
