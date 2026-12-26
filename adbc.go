@@ -22,6 +22,7 @@ import (
 	"github.com/apache/arrow-go/v18/arrow/float16"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 	"github.com/cenkalti/backoff/v4"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -190,11 +191,6 @@ func (c *SpiceClient) adbcOptions() (map[string]string, error) {
 		options[flightsql.OptionMTLSPrivateKey] = string(keyPem)
 	}
 
-	// Add user agent header
-	if c.userAgent != "" {
-		options["adbc.flight.sql.rpc.call_header.user-agent"] = c.userAgent
-	}
-
 	return options, nil
 }
 
@@ -209,7 +205,7 @@ func (c *SpiceClient) initADBC() error {
 		return err
 	}
 
-	db, err := driver.NewDatabase(options)
+	db, err := driver.NewDatabaseWithOptions(options, grpc.WithUserAgent(c.userAgent))
 	if err != nil {
 		return fmt.Errorf("error creating ADBC database: %w", err)
 	}
