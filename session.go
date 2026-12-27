@@ -39,6 +39,9 @@ type handshakeFlight struct {
 	err   error
 	// waiters counts the callers that joined after the lead; guarded by sessionMu.
 	waiters int
+	// abandoned reports that the handshake failed because the lead's own ctx
+	// ended, which says nothing about the runtime or the API key.
+	abandoned bool
 }
 
 // session returns the Flight session to send a call under, handshaking only when
@@ -53,7 +56,8 @@ type handshakeFlight struct {
 // would be a round trip each and a runtime session each left behind. The first
 // caller through performs it and the rest take its result -- including its
 // failure, so a runtime refusing the API key refuses it once rather than once
-// per waiting call.
+// per waiting call. The exception is a handshake that failed because the first
+// caller's ctx ended: the rest handshake again rather than inherit it.
 //
 // A waiter honours its own ctx while it waits: the handshake belongs to the
 // caller that started it, and one that hangs must not outlast the deadline of a
@@ -68,37 +72,43 @@ func (c *SpiceClient) session(ctx context.Context) (flightSession, error) {
 		return flightSession{token: "Bearer " + c.apiKey, reused: false}, nil
 	}
 
-	c.sessionMu.Lock()
-	if token := c.sessionToken; token != "" {
+	for {
+		c.sessionMu.Lock()
+		if token := c.sessionToken; token != "" {
+			c.sessionMu.Unlock()
+			return flightSession{token: token, reused: true}, nil
+		}
+		inflight := c.handshakeFlight
+		lead := inflight == nil
+		if lead {
+			inflight = &handshakeFlight{done: make(chan struct{})}
+			c.handshakeFlight = inflight
+		} else {
+			inflight.waiters++
+		}
 		c.sessionMu.Unlock()
-		return flightSession{token: token, reused: true}, nil
-	}
-	inflight := c.handshakeFlight
-	lead := inflight == nil
-	if lead {
-		inflight = &handshakeFlight{done: make(chan struct{})}
-		c.handshakeFlight = inflight
-	} else {
-		inflight.waiters++
-	}
-	c.sessionMu.Unlock()
 
-	if lead {
-		return c.leadHandshake(ctx, inflight)
-	}
+		if lead {
+			return c.leadHandshake(ctx, inflight)
+		}
 
-	select {
-	case <-ctx.Done():
-		return flightSession{}, ctx.Err()
-	case <-inflight.done:
+		select {
+		case <-ctx.Done():
+			return flightSession{}, ctx.Err()
+		case <-inflight.done:
+		}
+		if inflight.abandoned {
+			// The lead's cancellation is not this caller's: handshake again.
+			continue
+		}
+		if inflight.err != nil {
+			return flightSession{}, inflight.err
+		}
+		// Another caller's token. It is reported as reused because an arbitrary delay
+		// can separate that handshake from this call -- a scheduling pause here, a
+		// runtime restart there -- so it is exactly as renewable as a cached one.
+		return flightSession{token: inflight.token, reused: true}, nil
 	}
-	if inflight.err != nil {
-		return flightSession{}, inflight.err
-	}
-	// Another caller's token. It is reported as reused because an arbitrary delay
-	// can separate that handshake from this call -- a scheduling pause here, a
-	// runtime restart there -- so it is exactly as renewable as a cached one.
-	return flightSession{token: inflight.token, reused: true}, nil
 }
 
 // leadHandshake performs the handshake for inflight and publishes its outcome to
@@ -114,6 +124,7 @@ func (c *SpiceClient) leadHandshake(ctx context.Context, inflight *handshakeFlig
 	c.sessionMu.Unlock()
 
 	inflight.token, inflight.err = token, err
+	inflight.abandoned = err != nil && ctx.Err() != nil
 	close(inflight.done)
 
 	if err != nil {
