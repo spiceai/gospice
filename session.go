@@ -37,6 +37,8 @@ type handshakeFlight struct {
 	done  chan struct{}
 	token string
 	err   error
+	// waiters counts the callers that joined after the lead; guarded by sessionMu.
+	waiters int
 }
 
 // session returns the Flight session to send a call under, handshaking only when
@@ -76,6 +78,8 @@ func (c *SpiceClient) session(ctx context.Context) (flightSession, error) {
 	if lead {
 		inflight = &handshakeFlight{done: make(chan struct{})}
 		c.handshakeFlight = inflight
+	} else {
+		inflight.waiters++
 	}
 	c.sessionMu.Unlock()
 
