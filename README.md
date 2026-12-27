@@ -50,6 +50,8 @@ The client authenticates once. The runtime answers the first call's handshake wi
     defer reader.Release()
 ```
 
+Releasing the reader ends the query. A reader released before its last batch tells the runtime to stop the query, so the query does not keep running after you stop reading.
+
 1. Iterate through the reader to access the records.
 
 ```go
