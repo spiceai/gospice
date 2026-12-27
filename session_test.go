@@ -115,8 +115,7 @@ func (s *sessionTestServer) Handshake(stream flight.FlightService_HandshakeServe
 	if entered != nil {
 		select {
 		case entered <- struct{}{}:
-		case <-stream.Context().Done():
-			return stream.Context().Err()
+		default:
 		}
 	}
 	if gate != nil {
@@ -569,6 +568,27 @@ func parkOneHandshake(t *testing.T, f *sessionFixture) (release func(), parked <
 	return func() { once.Do(func() { close(gate) }) }, done
 }
 
+// awaitHandshakeWaiters blocks until n callers wait on the handshake in flight.
+func awaitHandshakeWaiters(t *testing.T, f *sessionFixture, n int) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		f.spice.sessionMu.Lock()
+		joined := 0
+		if inflight := f.spice.handshakeFlight; inflight != nil {
+			joined = inflight.waiters
+		}
+		f.spice.sessionMu.Unlock()
+		if joined >= n {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d of %d callers joined the handshake in flight", joined, n)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
 // A caller waiting on somebody else's handshake still honours its own deadline.
 // The handshake belongs to the call that started it, and one that hangs must not
 // outlast the deadline of a call that merely arrived behind it.
@@ -622,6 +642,7 @@ func TestConcurrentCallersShareARefusedHandshake(t *testing.T) {
 		}(i)
 	}
 
+	awaitHandshakeWaiters(t, f, waiters)
 	release()
 	wg.Wait()
 	if err := <-parked; err == nil {
