@@ -651,15 +651,16 @@ func (c *SpiceClient) createClient(address string, systemCertPool *x509.CertPool
 func newBackoffPolicy(maxRetries uint64) backoff.BackOff {
 	initialInterval := 250 * time.Millisecond
 	maxInterval := initialInterval * time.Duration(math.Ceil(float64(maxRetries)*backoff.DefaultMultiplier))
-	maxElapsedTime := maxInterval * time.Duration(maxRetries)
 	b := &backoff.ExponentialBackOff{
 		InitialInterval:     initialInterval,
 		RandomizationFactor: backoff.DefaultRandomizationFactor, // 0.5
 		Multiplier:          backoff.DefaultMultiplier,          // 1.5
 		MaxInterval:         maxInterval,
-		MaxElapsedTime:      maxElapsedTime,
-		Stop:                backoff.Stop,
-		Clock:               backoff.SystemClock,
+		// The elapsed time includes the attempts themselves, so a limit on it
+		// would drop the retries of a call that is slow to fail.
+		MaxElapsedTime: 0,
+		Stop:           backoff.Stop,
+		Clock:          backoff.SystemClock,
 	}
 	b.Reset()
 	return b
