@@ -728,9 +728,12 @@ func appendValueToBuilder(builder array.Builder, val any) error {
 
 	// Floating point builders
 	case *array.Float16Builder:
-		if v, ok := val.(uint16); ok {
-			b.Append(float16.New(float32(v)))
-		} else {
+		switch v := val.(type) {
+		case uint16:
+			b.Append(float16.FromBits(v))
+		case float16.Num:
+			b.Append(v)
+		default:
 			return fmt.Errorf("cannot convert %T to float16", val)
 		}
 	case *array.Float32Builder:
