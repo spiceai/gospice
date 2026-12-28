@@ -71,7 +71,9 @@ func Uint64Param(value uint64) Param {
 	return NewTypedParam(value, arrow.PrimitiveTypes.Uint64)
 }
 
-// Float16Param creates a float16 parameter
+// Float16Param creates a float16 parameter from its IEEE 754 half-precision
+// bit pattern: 0x3C00 is 1.0. To bind a float16.Num, pass it to NewTypedParam
+// with arrow.FixedWidthTypes.Float16.
 func Float16Param(value uint16) Param {
 	return NewTypedParam(value, arrow.FixedWidthTypes.Float16)
 }
