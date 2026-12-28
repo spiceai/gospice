@@ -18,9 +18,11 @@ import (
 // holding twice in memory.
 const maxErrorMessageBytes = 64 << 10
 
-// runtimeErrorResponse is the runtime's JSON error body for a failed request.
+// runtimeErrorResponse is the runtime's JSON error body for a failed request:
+// {"error": "..."} from most endpoints, {"message": "..."} from dataset refresh.
 type runtimeErrorResponse struct {
-	Error string `json:"error"`
+	Error   string `json:"error"`
+	Message string `json:"message"`
 }
 
 // runtimeErrorMessage reads an error response's body and returns the runtime's
@@ -59,8 +61,13 @@ func errorMessageFromBody(body []byte) string {
 	}
 
 	var errResp runtimeErrorResponse
-	if json.Unmarshal(trimmed, &errResp) == nil && errResp.Error != "" {
-		return truncateErrorMessage(errResp.Error)
+	if json.Unmarshal(trimmed, &errResp) == nil {
+		if errResp.Error != "" {
+			return truncateErrorMessage(errResp.Error)
+		}
+		if errResp.Message != "" {
+			return truncateErrorMessage(errResp.Message)
+		}
 	}
 
 	return truncateErrorMessage(string(trimmed))
