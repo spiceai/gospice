@@ -24,6 +24,7 @@ import (
 	"github.com/cenkalti/backoff/v4"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
 
@@ -212,7 +213,9 @@ func (c *SpiceClient) initADBC(ctx context.Context) error {
 	}
 
 	// Create connection
-	conn, err := db.Open(ctx)
+	// The connection outlives this call and serves every caller, so it is
+	// opened without the caller's outgoing metadata.
+	conn, err := db.Open(metadata.NewOutgoingContext(ctx, metadata.MD{}))
 	if err != nil {
 		if closeErr := db.Close(); closeErr != nil {
 			return fmt.Errorf("error opening ADBC connection: %w (failed to close database: %v)", err, closeErr)
