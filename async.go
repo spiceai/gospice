@@ -168,7 +168,7 @@ func (q *AsyncQuery) Wait(ctx context.Context) (QueryStatus, error) {
 // If the query does not succeed, Results returns an error describing the
 // terminal status (including the runtime error message when available).
 func (q *AsyncQuery) Results(ctx context.Context) (array.RecordReader, error) {
-	status, err := q.Wait(ctx)
+	final, err := q.Wait(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -177,11 +177,11 @@ func (q *AsyncQuery) Results(ctx context.Context) (array.RecordReader, error) {
 	if err != nil {
 		return nil, err
 	}
-	if status != QueryStatusSucceeded {
+	if final != QueryStatusSucceeded {
 		if statusResp.Error != nil {
-			return nil, fmt.Errorf("async query %s %s: %s", q.queryID, status, statusResp.Error.String())
+			return nil, fmt.Errorf("async query %s %s: %s", q.queryID, final, statusResp.Error.String())
 		}
-		return nil, fmt.Errorf("async query %s did not succeed (status: %s)", q.queryID, status)
+		return nil, fmt.Errorf("async query %s did not succeed (status: %s)", q.queryID, final)
 	}
 
 	chunkCount := 0
@@ -203,8 +203,8 @@ func (q *AsyncQuery) Results(ctx context.Context) (array.RecordReader, error) {
 		body, err := q.client.doAction(ctx, actionGetAsyncQueryResult,
 			getAsyncQueryResultRequest{QueryID: q.queryID, ChunkIndex: i})
 		if err != nil {
-			// A missing chunk 0 on a genuinely empty result is not an error.
-			if i == 0 && chunkCount == 0 {
+			// The runtime answers NotFound for chunk 0 of a result with no rows.
+			if i == 0 && chunkCount == 0 && status.Code(err) == codes.NotFound {
 				break
 			}
 			releaseRecords(records)
