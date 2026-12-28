@@ -269,7 +269,7 @@ func (c *SpiceClient) Init(opts ...SpiceClientModifier) error {
 
 	// Initialize ADBC client - non-fatal, will be initialized lazily if needed
 	// This allows health checks to work even if ADBC connection fails initially
-	_ = c.initADBC()
+	_ = c.initADBC(context.Background())
 
 	return nil
 }

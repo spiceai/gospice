@@ -194,8 +194,9 @@ func (c *SpiceClient) adbcOptions() (map[string]string, error) {
 	return options, nil
 }
 
-// initADBC initializes the ADBC connection
-func (c *SpiceClient) initADBC() error {
+// initADBC opens the ADBC connection. Opening handshakes with the runtime, so
+// it ends when ctx does.
+func (c *SpiceClient) initADBC(ctx context.Context) error {
 	// Create reusable memory allocator
 	mem := memory.NewGoAllocator()
 	driver := flightsql.NewDriver(mem)
@@ -211,7 +212,7 @@ func (c *SpiceClient) initADBC() error {
 	}
 
 	// Create connection
-	conn, err := db.Open(context.Background())
+	conn, err := db.Open(ctx)
 	if err != nil {
 		if closeErr := db.Close(); closeErr != nil {
 			return fmt.Errorf("error opening ADBC connection: %w (failed to close database: %v)", err, closeErr)
@@ -266,7 +267,7 @@ func (c *SpiceClient) closeADBC() error {
 func (c *SpiceClient) SqlWithParams(ctx context.Context, sql string, params ...any) (array.RecordReader, error) {
 	// Take a lease on the ADBC connection so a concurrent re-authentication can
 	// replace it without closing it underneath this query.
-	used, err := c.acquireADBC()
+	used, err := c.acquireADBC(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("ADBC client is not initialized and failed to initialize: %w", err)
 	}
@@ -282,7 +283,7 @@ func (c *SpiceClient) SqlWithParams(ctx context.Context, sql string, params ...a
 		// inactivity), after which the cached token is rejected on every
 		// subsequent request and the connection cannot recover on its own.
 		// Re-open the connection to perform a fresh handshake, then retry once.
-		fresh, reinitErr := c.reinitADBC(used)
+		fresh, reinitErr := c.reinitADBC(ctx, used)
 		// Done with the stale connection either way; it closes once every other
 		// user has also released it.
 		used.release()
@@ -307,12 +308,12 @@ func (c *SpiceClient) SqlWithParams(ctx context.Context, sql string, params ...a
 // lazily initializing it if necessary. The read, initialization and acquire run
 // under adbcMu, so the returned connection cannot be retired and closed between
 // being observed here and being used by the caller. The caller must release it.
-func (c *SpiceClient) acquireADBC() (*ADBCClient, error) {
+func (c *SpiceClient) acquireADBC(ctx context.Context) (*ADBCClient, error) {
 	c.adbcMu.Lock()
 	defer c.adbcMu.Unlock()
 
 	if c.adbcClient == nil {
-		if err := c.initADBC(); err != nil {
+		if err := c.initADBC(ctx); err != nil {
 			return nil, err
 		}
 	}
@@ -418,7 +419,7 @@ func isADBCAuthStatus(code adbc.Status) bool {
 // The stale connection is retired rather than closed: other goroutines may
 // still be executing against it, and readers already returned to callers go on
 // streaming from it. It closes once the last of them releases its lease.
-func (c *SpiceClient) reinitADBC(stale *ADBCClient) (*ADBCClient, error) {
+func (c *SpiceClient) reinitADBC(ctx context.Context, stale *ADBCClient) (*ADBCClient, error) {
 	c.adbcMu.Lock()
 	defer c.adbcMu.Unlock()
 
@@ -435,7 +436,7 @@ func (c *SpiceClient) reinitADBC(stale *ADBCClient) (*ADBCClient, error) {
 		}
 	}
 	c.adbcClient = nil
-	if err := c.initADBC(); err != nil {
+	if err := c.initADBC(ctx); err != nil {
 		return nil, err
 	}
 	c.adbcClient.acquire()
