@@ -57,6 +57,8 @@ reader, err := client.SqlWithParams(ctx,
 | `float32`       | Float32    | `Float32Param(v)` | ✅            |
 | `float64`       | Float64    | `Float64Param(v)` | ✅            |
 
+`Float16Param` takes the IEEE 754 half-precision bit pattern, so `Float16Param(0x3C00)` binds `1.0`. A `float16.Num` binds with `NewTypedParam(float16.New(1.5), arrow.FixedWidthTypes.Float16)`.
+
 ### String and Binary Types
 
 | Go Type  | Arrow Type      | Helper Function                  | Auto-Inferred |
