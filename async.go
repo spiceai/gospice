@@ -275,16 +275,66 @@ func (c *SpiceClient) Query(ctx context.Context, sql string) (*AsyncQuery, error
 }
 
 // QueryWithParams submits a parameterized query for asynchronous execution.
-// Parameters are bound positionally ($1, $2, ...) and are sent as a JSON array,
-// so each must be a JSON-encodable value.
+// Parameters are bound positionally ($1, $2, ...) and are sent as a JSON array.
+//
+// The runtime binds a JSON string, number, boolean or null, so each parameter
+// must encode as one of those. A Param is sent as its value (its Arrow type is
+// not sent), and pointers, database/sql null types and other driver.Valuers
+// are sent as the value they hold. A parameter that still encodes as a JSON
+// array or object, such as a slice, a map or a decimal128.Num, returns an
+// error before anything is submitted.
 //
 // Use SqlWithParams for synchronous, streaming parameterized queries.
 func (c *SpiceClient) QueryWithParams(ctx context.Context, sql string, params ...any) (*AsyncQuery, error) {
 	var parameters any
 	if len(params) > 0 {
-		parameters = params
+		values, err := asyncParamValues(params)
+		if err != nil {
+			return nil, err
+		}
+		parameters = values
 	}
 	return c.submitAsync(ctx, sql, parameters)
+}
+
+// asyncParamValues encodes params as the JSON scalars the runtime binds.
+func asyncParamValues(params []any) ([]json.RawMessage, error) {
+	values := make([]json.RawMessage, len(params))
+	for i, param := range params {
+		if p, ok := param.(Param); ok {
+			param = p.Value
+		}
+		encoded, err := asyncParamValue(param)
+		if err != nil {
+			return nil, fmt.Errorf("parameter $%d: %w", i+1, err)
+		}
+		values[i] = encoded
+	}
+	return values, nil
+}
+
+func asyncParamValue(param any) (json.RawMessage, error) {
+	encoded, err := json.Marshal(param)
+	if err != nil {
+		return nil, fmt.Errorf("%T cannot be encoded as JSON: %w", param, err)
+	}
+	if isJSONScalar(encoded) {
+		return encoded, nil
+	}
+	if value, _, err := normalizeParamValue(param); err == nil {
+		if normalized, err := json.Marshal(value); err == nil && isJSONScalar(normalized) {
+			return normalized, nil
+		}
+	}
+	kind := "object"
+	if encoded[0] == '[' {
+		kind = "array"
+	}
+	return nil, fmt.Errorf("%T encodes as a JSON %s, and an async query binds only a string, number, boolean or null", param, kind)
+}
+
+func isJSONScalar(encoded []byte) bool {
+	return len(encoded) > 0 && encoded[0] != '{' && encoded[0] != '['
 }
 
 func (c *SpiceClient) submitAsync(ctx context.Context, sql string, parameters any) (*AsyncQuery, error) {

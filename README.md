@@ -263,6 +263,8 @@ query, err := spice.QueryWithParams(
 )
 ```
 
+Each parameter is sent as a JSON string, number, boolean or null. A `Param` such as `gospice.Int64Param(5)` is sent as its value, and pointers and `database/sql` null types as the value they hold. A parameter that would be sent as a JSON array or object (a slice, a map, a `decimal128.Num`) returns an error before the query is submitted.
+
 The `*AsyncQuery` handle provides:
 
 - `ID()` - the server-assigned query ID
