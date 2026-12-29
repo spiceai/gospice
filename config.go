@@ -42,14 +42,16 @@ func loadConfig(httpEnv, httpDefault, flightEnv, flightDefault string) ClientCon
 	_, flightUrlFromEnv := os.LookupEnv(flightEnv)
 	return ClientConfig{
 		HttpUrl:          trimTrailingSlashes(getEnvOrDefault(httpEnv, httpDefault)),
-		FlightUrl:        getEnvOrDefault(flightEnv, flightDefault),
+		FlightUrl:        strings.TrimSpace(getEnvOrDefault(flightEnv, flightDefault)),
 		httpUrlFromEnv:   httpUrlFromEnv,
 		flightUrlFromEnv: flightUrlFromEnv,
 	}
 }
 
+// trimTrailingSlashes also drops white space around the address, such as the
+// line break a value read from a file ends with.
 func trimTrailingSlashes(url string) string {
-	return strings.TrimRight(url, "/")
+	return strings.TrimRight(strings.TrimSpace(url), "/")
 }
 
 func getEnvOrDefault(key string, defaultValue string) string {

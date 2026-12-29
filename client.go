@@ -151,13 +151,14 @@ func isCloudAddress(address string) bool {
 
 func WithFlightAddress(address string) SpiceClientModifier {
 	return func(c *SpiceClient) error {
-		c.flightAddress = address
+		c.flightAddress = strings.TrimSpace(address)
 		return nil
 	}
 }
 
 // WithHttpAddress sets the runtime's HTTP endpoint, such as
-// "http://127.0.0.1:8090". A trailing slash is ignored.
+// "http://127.0.0.1:8090". A trailing slash and surrounding white space are
+// ignored.
 func WithHttpAddress(address string) SpiceClientModifier {
 	return func(c *SpiceClient) error {
 		c.baseHttpUrl = trimTrailingSlashes(address)
