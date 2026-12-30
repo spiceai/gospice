@@ -177,7 +177,7 @@ Available typed parameter constructors:
 - **Boolean**: `BoolParam`
 - **Date/Time**: `Date32Param`, `Date64Param`, `Time32Param` (seconds or milliseconds), `Time64Param` (microseconds or nanoseconds), `TimestampParam`, `DurationParam`
 - **Intervals**: `MonthIntervalParam`, `DayTimeIntervalParam`, `MonthDayNanoIntervalParam`
-- **Decimals**: `DecimalParam` (from `decimal128.Num` / `decimal256.Num`), `Decimal128Param` / `Decimal256Param` (Arrow little-endian coefficient bytes)
+- **Decimals**: `DecimalParam` (from `decimal128.Num` / `decimal256.Num`), `Decimal128Param` / `Decimal256Param` (Arrow little-endian coefficient bytes). A coefficient with more digits than the precision is refused, as is a `time.Time` outside the range of the timestamp unit it is given.
 - **Null**: `NullParam`
 
 Or use the generic constructors:
