@@ -520,6 +520,9 @@ func (c *SpiceClient) bindParameters(client *ADBCClient, stmt adbc.Statement, pa
 
 		switch {
 		case explicitType != nil:
+			if err := checkParamType(explicitType); err != nil {
+				return fmt.Errorf("error checking type of parameter %d: %w", i, err)
+			}
 			types[i] = explicitType
 		case value == nil && nullType != nil:
 			types[i] = nullType
@@ -568,6 +571,63 @@ func (c *SpiceClient) bindParameters(client *ADBCClient, stmt adbc.Statement, pa
 	}
 
 	return nil
+}
+
+// checkParamType refuses an explicit parameter type Arrow does not define. The
+// runtime cannot decode one, and the query would fail with a stream reset or a
+// decoding error that does not name the parameter.
+func checkParamType(dataType arrow.DataType) error {
+	switch t := dataType.(type) {
+	case *arrow.Time32Type:
+		if t.Unit != arrow.Second && t.Unit != arrow.Millisecond {
+			return fmt.Errorf("a Time32 parameter holds seconds or milliseconds, not %s: use Time64Param for microseconds or nanoseconds", timeUnitName(t.Unit))
+		}
+	case *arrow.Time64Type:
+		if t.Unit != arrow.Microsecond && t.Unit != arrow.Nanosecond {
+			return fmt.Errorf("a Time64 parameter holds microseconds or nanoseconds, not %s: use Time32Param for seconds or milliseconds", timeUnitName(t.Unit))
+		}
+	case *arrow.TimestampType:
+		return checkTimeUnit("Timestamp", t.Unit)
+	case *arrow.DurationType:
+		return checkTimeUnit("Duration", t.Unit)
+	case *arrow.Decimal128Type:
+		return checkDecimalType("Decimal128", t.Precision, t.Scale, 38)
+	case *arrow.Decimal256Type:
+		return checkDecimalType("Decimal256", t.Precision, t.Scale, 76)
+	}
+	return nil
+}
+
+func checkTimeUnit(typeName string, unit arrow.TimeUnit) error {
+	if unit < arrow.Second || unit > arrow.Nanosecond {
+		return fmt.Errorf("a %s parameter has no time unit %d: use arrow.Second, arrow.Millisecond, arrow.Microsecond or arrow.Nanosecond", typeName, int(unit))
+	}
+	return nil
+}
+
+func checkDecimalType(typeName string, precision, scale, maxPrecision int32) error {
+	if precision < 1 || precision > maxPrecision {
+		return fmt.Errorf("a %s parameter has a precision of 1 to %d, not %d", typeName, maxPrecision, precision)
+	}
+	if scale > precision {
+		return fmt.Errorf("a %s parameter cannot have a scale (%d) greater than its precision (%d)", typeName, scale, precision)
+	}
+	return nil
+}
+
+func timeUnitName(unit arrow.TimeUnit) string {
+	switch unit {
+	case arrow.Second:
+		return "seconds"
+	case arrow.Millisecond:
+		return "milliseconds"
+	case arrow.Microsecond:
+		return "microseconds"
+	case arrow.Nanosecond:
+		return "nanoseconds"
+	default:
+		return fmt.Sprintf("time unit %d", int(unit))
+	}
 }
 
 // inferArrowType infers the Arrow data type from a Go value

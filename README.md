@@ -175,7 +175,7 @@ Available typed parameter constructors:
 - **Strings**: `StringParam`, `LargeStringParam`
 - **Binary**: `BinaryParam`, `LargeBinaryParam`, `FixedSizeBinaryParam`
 - **Boolean**: `BoolParam`
-- **Date/Time**: `Date32Param`, `Date64Param`, `Time32Param`, `Time64Param`, `TimestampParam`, `DurationParam`
+- **Date/Time**: `Date32Param`, `Date64Param`, `Time32Param` (seconds or milliseconds), `Time64Param` (microseconds or nanoseconds), `TimestampParam`, `DurationParam`
 - **Intervals**: `MonthIntervalParam`, `DayTimeIntervalParam`, `MonthDayNanoIntervalParam`
 - **Decimals**: `DecimalParam` (from `decimal128.Num` / `decimal256.Num`), `Decimal128Param` / `Decimal256Param` (Arrow little-endian coefficient bytes)
 - **Null**: `NullParam`

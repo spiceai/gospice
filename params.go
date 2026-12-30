@@ -123,12 +123,16 @@ func Date64Param(value arrow.Date64) Param {
 	return NewTypedParam(value, arrow.PrimitiveTypes.Date64)
 }
 
-// Time32Param creates a Time32 parameter with specified unit
+// Time32Param creates a Time32 parameter with specified unit. Time32 holds
+// arrow.Second or arrow.Millisecond; any other unit fails when the parameter
+// is bound.
 func Time32Param(value arrow.Time32, unit arrow.TimeUnit) Param {
 	return NewTypedParam(value, &arrow.Time32Type{Unit: unit})
 }
 
-// Time64Param creates a Time64 parameter with specified unit
+// Time64Param creates a Time64 parameter with specified unit. Time64 holds
+// arrow.Microsecond or arrow.Nanosecond; any other unit fails when the
+// parameter is bound.
 func Time64Param(value arrow.Time64, unit arrow.TimeUnit) Param {
 	return NewTypedParam(value, &arrow.Time64Type{Unit: unit})
 }
