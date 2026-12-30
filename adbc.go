@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"math/big"
 	"os"
 	"strings"
 	"sync"
@@ -720,11 +721,26 @@ func inferArrowType(val any) (arrow.DataType, error) {
 	}
 }
 
-// minNanoTime and maxNanoTime bound the instants a nanosecond timestamp can hold.
-var (
-	minNanoTime = time.Unix(0, math.MinInt64).UTC()
-	maxNanoTime = time.Unix(0, math.MaxInt64).UTC()
-)
+// timestampRanges bounds the instants a timestamp of each unit can hold. Every
+// time.Time a caller can build fits a timestamp in seconds.
+var timestampRanges = map[arrow.TimeUnit]struct {
+	name     string
+	min, max time.Time
+}{
+	arrow.Millisecond: {"millisecond", time.UnixMilli(math.MinInt64).UTC(), time.UnixMilli(math.MaxInt64).UTC()},
+	arrow.Microsecond: {"microsecond", time.UnixMicro(math.MinInt64).UTC(), time.UnixMicro(math.MaxInt64).UTC()},
+	arrow.Nanosecond:  {"nanosecond", time.Unix(0, math.MinInt64).UTC(), time.Unix(0, math.MaxInt64).UTC()},
+}
+
+// checkDecimalDigits refuses a coefficient with more digits than the decimal
+// type's precision. The runtime reads one back as a different number.
+func checkDecimalDigits(typeName string, coefficient *big.Int, precision int32) error {
+	digits := len(new(big.Int).Abs(coefficient).String())
+	if digits <= int(precision) {
+		return nil
+	}
+	return fmt.Errorf("cannot convert a coefficient of %d digits to a %s of precision %d", digits, typeName, precision)
+}
 
 // appendValueToBuilder appends a value to an Arrow array builder
 func appendValueToBuilder(builder array.Builder, val any) error {
@@ -878,9 +894,9 @@ func appendValueToBuilder(builder array.Builder, val any) error {
 		case arrow.Timestamp:
 			b.Append(v)
 		case time.Time:
-			if b.Type().(*arrow.TimestampType).Unit == arrow.Nanosecond && (v.Before(minNanoTime) || v.After(maxNanoTime)) {
-				return fmt.Errorf("cannot convert %s to a nanosecond timestamp: outside %s to %s",
-					v.Format(time.RFC3339Nano), minNanoTime.Format(time.RFC3339Nano), maxNanoTime.Format(time.RFC3339Nano))
+			if r, ok := timestampRanges[b.Type().(*arrow.TimestampType).Unit]; ok && (v.Before(r.min) || v.After(r.max)) {
+				return fmt.Errorf("cannot convert %s to a %s timestamp: outside %s to %s",
+					v.Format(time.RFC3339Nano), r.name, r.min.Format(time.RFC3339Nano), r.max.Format(time.RFC3339Nano))
 			}
 			b.AppendTime(v)
 		default:
@@ -918,23 +934,35 @@ func appendValueToBuilder(builder array.Builder, val any) error {
 
 	// Decimal builders. Byte arrays use Arrow-native little-endian layout.
 	case *array.Decimal128Builder:
+		var num decimal128.Num
 		switch v := val.(type) {
 		case decimal128.Num:
-			b.Append(v)
+			num = v
 		case [16]byte:
-			b.Append(decimal128FromLE(v))
+			num = decimal128FromLE(v)
 		default:
 			return fmt.Errorf("cannot convert %T to decimal128", val)
 		}
+		precision := b.Type().(*arrow.Decimal128Type).Precision
+		if err := checkDecimalDigits("decimal128", num.BigInt(), precision); err != nil {
+			return err
+		}
+		b.Append(num)
 	case *array.Decimal256Builder:
+		var num decimal256.Num
 		switch v := val.(type) {
 		case decimal256.Num:
-			b.Append(v)
+			num = v
 		case [32]byte:
-			b.Append(decimal256FromLE(v))
+			num = decimal256FromLE(v)
 		default:
 			return fmt.Errorf("cannot convert %T to decimal256", val)
 		}
+		precision := b.Type().(*arrow.Decimal256Type).Precision
+		if err := checkDecimalDigits("decimal256", num.BigInt(), precision); err != nil {
+			return err
+		}
+		b.Append(num)
 
 	default:
 		return fmt.Errorf("unsupported builder type: %T", builder)
