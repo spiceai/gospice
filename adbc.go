@@ -743,6 +743,17 @@ func checkDecimalDigits(typeName string, coefficient *big.Int, precision int32) 
 	return fmt.Errorf("cannot convert a coefficient of %d digits to a %s of precision %d", digits, typeName, precision)
 }
 
+// checkTimeOfDay refuses a Time32 or Time64 count outside the day: Arrow allows
+// 0 (inclusive) to 24 hours (exclusive), and the runtime compares any other
+// count as if it were a time of day.
+func checkTimeOfDay(count int64, unit arrow.TimeUnit) error {
+	day := int64(24 * time.Hour / unit.Multiplier())
+	if count >= 0 && count < day {
+		return nil
+	}
+	return fmt.Errorf("cannot convert %d to a time of day in %s: outside 0 to %d", count, timeUnitName(unit), day-1)
+}
+
 // checkUTF8 refuses a string that is not valid UTF-8. The runtime cannot
 // decode one, and the query would fail with an Internal error that does not
 // name the parameter, after every retry.
@@ -896,12 +907,18 @@ func appendValueToBuilder(builder array.Builder, val any) error {
 		}
 	case *array.Time32Builder:
 		if v, ok := val.(arrow.Time32); ok {
+			if err := checkTimeOfDay(int64(v), b.Type().(*arrow.Time32Type).Unit); err != nil {
+				return err
+			}
 			b.Append(v)
 		} else {
 			return fmt.Errorf("cannot convert %T to arrow.Time32", val)
 		}
 	case *array.Time64Builder:
 		if v, ok := val.(arrow.Time64); ok {
+			if err := checkTimeOfDay(int64(v), b.Type().(*arrow.Time64Type).Unit); err != nil {
+				return err
+			}
 			b.Append(v)
 		} else {
 			return fmt.Errorf("cannot convert %T to arrow.Time64", val)
