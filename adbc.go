@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/apache/arrow-adbc/go/adbc"
 	"github.com/apache/arrow-adbc/go/adbc/driver/flightsql"
@@ -742,6 +743,16 @@ func checkDecimalDigits(typeName string, coefficient *big.Int, precision int32) 
 	return fmt.Errorf("cannot convert a coefficient of %d digits to a %s of precision %d", digits, typeName, precision)
 }
 
+// checkUTF8 refuses a string that is not valid UTF-8. The runtime cannot
+// decode one, and the query would fail with an Internal error that does not
+// name the parameter, after every retry.
+func checkUTF8(v string) error {
+	if utf8.ValidString(v) {
+		return nil
+	}
+	return errors.New("cannot convert a string that is not valid UTF-8 to a string parameter: use BinaryParam for bytes")
+}
+
 // appendValueToBuilder appends a value to an Arrow array builder
 func appendValueToBuilder(builder array.Builder, val any) error {
 	if val == nil {
@@ -832,12 +843,18 @@ func appendValueToBuilder(builder array.Builder, val any) error {
 	// String and binary builders
 	case *array.StringBuilder:
 		if v, ok := val.(string); ok {
+			if err := checkUTF8(v); err != nil {
+				return err
+			}
 			b.Append(v)
 		} else {
 			return fmt.Errorf("cannot convert %T to string", val)
 		}
 	case *array.LargeStringBuilder:
 		if v, ok := val.(string); ok {
+			if err := checkUTF8(v); err != nil {
+				return err
+			}
 			b.Append(v)
 		} else {
 			return fmt.Errorf("cannot convert %T to large string", val)
