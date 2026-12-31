@@ -39,8 +39,9 @@ type NsqlRequest struct {
 
 	// SampleDataEnabled includes sample rows in the context given to the
 	// model. It improves generation on ambiguous schemas at the cost of
-	// sending data values to the model.
-	SampleDataEnabled bool `json:"sample_data_enabled,omitempty"`
+	// sending data values to the model. False is sent rather than omitted,
+	// because runtimes before v2.0.0 read an absent field as true.
+	SampleDataEnabled bool `json:"sample_data_enabled"`
 
 	// PromptCacheKey is a stable key forwarded to the model provider for
 	// prompt caching. Reuse it across related requests to benefit from it.

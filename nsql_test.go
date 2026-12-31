@@ -34,7 +34,7 @@ func TestNsqlRequestEncoding(t *testing.T) {
 		{
 			name: "query only",
 			req:  &NsqlRequest{Query: "top 5 customers by revenue"},
-			want: map[string]any{"query": "top 5 customers by revenue"},
+			want: map[string]any{"query": "top 5 customers by revenue", "sample_data_enabled": false},
 		},
 		{
 			name: "all options",
@@ -54,11 +54,11 @@ func TestNsqlRequestEncoding(t *testing.T) {
 			},
 		},
 		{
-			// sample_data_enabled defaults to false server-side, so omitting
-			// it rather than sending false keeps the body minimal.
-			name: "empty datasets and false sampling omitted",
+			// Runtimes before v2.0.0 read an absent sample_data_enabled as
+			// true, so false is sent rather than omitted.
+			name: "empty datasets omitted, false sampling sent",
 			req:  &NsqlRequest{Query: "how many orders", Datasets: []string{}},
-			want: map[string]any{"query": "how many orders"},
+			want: map[string]any{"query": "how many orders", "sample_data_enabled": false},
 		},
 	}
 
