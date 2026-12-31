@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math"
 	"net"
 	"net/http"
@@ -208,7 +209,11 @@ func WithTLSRootCertificate(caFile string) SpiceClientModifier {
 	}
 }
 
-// Init initializes the SpiceClient
+// Init initializes the SpiceClient.
+//
+// Calling Init again replaces the client's connections and closes the ones it
+// replaces, which ends any Sql reader still streaming from them. A
+// SqlWithParams reader keeps its connection until it is released.
 func (c *SpiceClient) Init(opts ...SpiceClientModifier) error {
 	for _, opt := range opts {
 		err := opt(c)
@@ -245,6 +250,10 @@ func (c *SpiceClient) Init(opts ...SpiceClientModifier) error {
 		return fmt.Errorf("error creating Spice Flight client: %w", err)
 	}
 
+	if c.flightClient != nil {
+		// Already closed when Init follows Close.
+		_ = c.flightClient.Close()
+	}
 	c.flightClient = flightClient
 	// A session belongs to the connection that performed its handshake.
 	c.forgetSession("")
@@ -262,12 +271,16 @@ func (c *SpiceClient) Init(opts ...SpiceClientModifier) error {
 		}
 		httpTlsConfig.Certificates = []tls.Certificate{clientCert}
 	}
+	c.httpClient.CloseIdleConnections()
 	c.httpClient.Transport = &http.Transport{
 		MaxIdleConnsPerHost: 10,
 		DisableCompression:  false,
 		TLSClientConfig:     httpTlsConfig,
 	}
 
+	if err := c.closeADBC(); err != nil {
+		log.Printf("warning: failed to close the ADBC connection Init replaces: %v", err)
+	}
 	// Initialize ADBC client - non-fatal, will be initialized lazily if needed
 	// This allows health checks to work even if ADBC connection fails initially
 	_ = c.initADBC(context.Background())
