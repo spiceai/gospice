@@ -471,7 +471,7 @@ for _, row := range resp.Data {
 - `Query` (required) - The question to answer, in natural language.
 - `Model` - The LLM used to generate SQL. Leave empty when the Spicepod configures exactly one compatible model.
 - `Datasets` - Datasets to sample when building model context. This is a sampling hint; it does not restrict which tables the generated query may reference.
-- `SampleDataEnabled` - Include sample rows in the model's context. Improves generation on ambiguous schemas, at the cost of sending data values to the model.
+- `SampleDataEnabled` - Include sample rows in the model's context. Improves generation on ambiguous schemas, at the cost of sending data values to the model. Off unless set; `false` is always sent, so runtimes before v2.0.0 (which sample when the field is absent) do not sample either.
 - `PromptCacheKey` - A stable key forwarded to the model provider for prompt caching.
 
 Values in `Data` are decoded from JSON, so they carry JSON's types rather than the Arrow types named in `Schema` — numbers arrive as `json.Number`, which keeps the value's original text so a 64-bit identifier is not rounded to `float64`'s 53 bits. Convert with `Int64`, `Float64`, or `String` as the column requires. When Arrow-typed results matter, generate the query and run it yourself:
