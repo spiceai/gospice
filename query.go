@@ -17,6 +17,9 @@ import (
 // Sql executes a SQL query against Spice.ai and returns an Apache Arrow RecordReader
 // For more information on Apache Arrow RecordReader visit https://godoc.org/github.com/apache/arrow/go/arrow/array#RecordReader
 func (c *SpiceClient) Sql(ctx context.Context, sql string) (array.RecordReader, error) {
+	if c.closed.Load() {
+		return nil, errClientClosed
+	}
 	var rdr array.RecordReader
 	err := c.withRetries(ctx, func() error {
 		err := c.withSession(ctx, func(ctx context.Context) error {

@@ -273,6 +273,9 @@ func (c *SpiceClient) SqlWithParams(ctx context.Context, sql string, params ...a
 	// Take a lease on the ADBC connection so a concurrent re-authentication can
 	// replace it without closing it underneath this query.
 	used, err := c.acquireADBC(ctx)
+	if errors.Is(err, errClientClosed) {
+		return nil, err
+	}
 	if err != nil {
 		return nil, fmt.Errorf("ADBC client is not initialized and failed to initialize: %w", err)
 	}
@@ -317,6 +320,9 @@ func (c *SpiceClient) acquireADBC(ctx context.Context) (*ADBCClient, error) {
 	c.adbcMu.Lock()
 	defer c.adbcMu.Unlock()
 
+	if c.closed.Load() {
+		return nil, errClientClosed
+	}
 	if c.adbcClient == nil {
 		if err := c.initADBC(ctx); err != nil {
 			return nil, err
@@ -428,6 +434,9 @@ func (c *SpiceClient) reinitADBC(ctx context.Context, stale *ADBCClient) (*ADBCC
 	c.adbcMu.Lock()
 	defer c.adbcMu.Unlock()
 
+	if c.closed.Load() {
+		return nil, errClientClosed
+	}
 	// Another caller may have already re-opened the connection we observed as
 	// stale; if so, reuse theirs rather than churning the connection again.
 	if c.adbcClient != stale && c.adbcClient != nil {
