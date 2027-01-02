@@ -3,33 +3,49 @@ package gospice
 import (
 	"context"
 	"net/http"
+	"sync"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/propagation"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/trace"
+	"go.opentelemetry.io/otel/trace/noop"
 )
 
-func isNoopTracerProvider(provider trace.TracerProvider) bool {
-	tracer := provider.Tracer("example-tracer")
-	_, span := tracer.Start(context.Background(), "example-span")
-
-	// A NoopTracerProvider will create a no-op span that is invalid
-	return !span.SpanContext().IsValid()
+// GetOrCreateTracer returns a tracer on the global tracer provider. When that
+// provider is a no-op, the first span started sets a new global provider and
+// propagator, and the span is started on it instead.
+func GetOrCreateTracer(traceName string) trace.Tracer {
+	return globalTracer{name: traceName}
 }
 
-// GetOrCreateTracer adds a new tracer to the global tracer provider if one doesn't already exist
-func GetOrCreateTracer(traceName string) trace.Tracer {
-	tracing := otel.GetTracerProvider()
+type globalTracer struct {
+	noop.Tracer
+	name string
+}
 
-	// If no tracing provider is set, create a new one (that isn't just a noop provider)
-	if isNoopTracerProvider(tracing) {
-		tracing = sdktrace.NewTracerProvider()
-		otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{}))
-		otel.SetTracerProvider(tracing)
+var tracerProviderMu sync.Mutex
+
+func (t globalTracer) Start(ctx context.Context, spanName string, opts ...trace.SpanStartOption) (context.Context, trace.Span) {
+	if spanCtx, span := otel.Tracer(t.name).Start(ctx, spanName, opts...); startedSpan(ctx, span) {
+		return spanCtx, span
 	}
 
-	return tracing.Tracer(traceName)
+	tracerProviderMu.Lock()
+	defer tracerProviderMu.Unlock()
+	if spanCtx, span := otel.Tracer(t.name).Start(ctx, spanName, opts...); startedSpan(ctx, span) {
+		return spanCtx, span
+	}
+	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{}))
+	otel.SetTracerProvider(sdktrace.NewTracerProvider())
+	return otel.Tracer(t.name).Start(ctx, spanName, opts...)
+}
+
+// startedSpan reports whether span is a new span rather than the one a no-op
+// tracer hands back: no span at all, or the span ctx already carried.
+func startedSpan(ctx context.Context, span trace.Span) bool {
+	spanContext := span.SpanContext()
+	return spanContext.IsValid() && spanContext.SpanID() != trace.SpanContextFromContext(ctx).SpanID()
 }
 
 func (c *SpiceClient) tracer() trace.Tracer {
