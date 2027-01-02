@@ -74,11 +74,16 @@ type SpiceClient struct {
 	// leaves it alone instead of deriving one from the Flight address.
 	httpAddressSet bool
 
+	// closed is set by Close and cleared by Init.
+	closed atomic.Bool
+
 	// cloudAuth treats the Flight address as Spice Cloud for authentication,
 	// so a Cloud key uses the Basic handshake. Set only by tests that stand in
 	// for Cloud with a local server.
 	cloudAuth bool
 }
+
+var errClientClosed = errors.New("the SpiceClient is closed: call Init to connect again")
 
 // NewSpiceClient creates a new SpiceClient
 func NewSpiceClient() *SpiceClient {
@@ -255,6 +260,7 @@ func (c *SpiceClient) Init(opts ...SpiceClientModifier) error {
 		_ = c.flightClient.Close()
 	}
 	c.flightClient = flightClient
+	c.closed.Store(false)
 	// A session belongs to the connection that performed its handshake.
 	c.forgetSession("")
 
@@ -361,8 +367,16 @@ func (c *SpiceClient) withRetries(ctx context.Context, op func() error) error {
 	return err
 }
 
-// Close closes the SpiceClient and cleans up resources
+// Close closes the SpiceClient and cleans up resources.
+//
+// Sql, SqlWithParams, Query, QueryWithParams and the AsyncQuery methods return
+// an error on a closed client until Init is called again. Closing a closed
+// client does nothing.
 func (c *SpiceClient) Close() error {
+	if c.closed.Swap(true) {
+		return nil
+	}
+
 	var errors []error
 
 	if c.flightClient != nil {

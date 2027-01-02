@@ -353,6 +353,9 @@ func (c *SpiceClient) submitAsync(ctx context.Context, sql string, parameters an
 // doAction performs a Flight DoAction with a JSON-encoded request body under the
 // client's Flight session and returns the concatenated Result bodies.
 func (c *SpiceClient) doAction(ctx context.Context, actionType string, request any) ([]byte, error) {
+	if c.closed.Load() {
+		return nil, errClientClosed
+	}
 	if c.flightClient == nil {
 		return nil, fmt.Errorf("flight client is not initialized")
 	}
