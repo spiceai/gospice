@@ -1,6 +1,7 @@
 package gospice
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"sync"
@@ -147,7 +148,7 @@ func TestLeasedRecordReaderHoldsConnectionOpen(t *testing.T) {
 	conn.acquire()
 
 	inner := newFakeRecordReader()
-	rdr := newLeasedRecordReader(inner, conn)
+	rdr := newLeasedRecordReader(inner, conn, func() {})
 
 	if err := conn.retire(); err != nil {
 		t.Fatalf("retire: %v", err)
@@ -170,7 +171,7 @@ func TestLeasedRecordReaderBalancesRetain(t *testing.T) {
 	conn.acquire()
 
 	inner := newFakeRecordReader()
-	rdr := newLeasedRecordReader(inner, conn)
+	rdr := newLeasedRecordReader(inner, conn, func() {})
 
 	rdr.Retain()
 	if err := conn.retire(); err != nil {
@@ -189,6 +190,40 @@ func TestLeasedRecordReaderBalancesRetain(t *testing.T) {
 	if inner.refs != 0 {
 		t.Errorf("underlying refcount = %d, want 0", inner.refs)
 	}
+}
+
+func TestLeasedRecordReaderEndsQueryContext(t *testing.T) {
+	t.Run("at the end of the stream", func(t *testing.T) {
+		conn := newLeaseTestClient()
+		conn.acquire()
+		ctx, cancel := context.WithCancel(context.Background())
+		rdr := newLeasedRecordReader(newFakeRecordReader(), conn, cancel)
+		defer rdr.Release()
+
+		if rdr.Next() {
+			t.Fatal("the fake reader returned a batch")
+		}
+		if ctx.Err() == nil {
+			t.Fatal("the query context was still live after the stream ended")
+		}
+	})
+
+	t.Run("only when the last reference is released", func(t *testing.T) {
+		conn := newLeaseTestClient()
+		conn.acquire()
+		ctx, cancel := context.WithCancel(context.Background())
+		rdr := newLeasedRecordReader(newFakeRecordReader(), conn, cancel)
+
+		rdr.Retain()
+		rdr.Release()
+		if ctx.Err() != nil {
+			t.Fatal("the query context ended while a reference was held")
+		}
+		rdr.Release()
+		if ctx.Err() == nil {
+			t.Fatal("the query context was still live after the last release")
+		}
+	})
 }
 
 func TestIsADBCAuthStatus(t *testing.T) {
