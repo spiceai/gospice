@@ -118,16 +118,31 @@ func (a *ADBCClient) closeNow() error {
 // leasedRecordReader keeps the ADBC connection a reader streams from alive for
 // as long as the reader is. It mirrors the wrapped reader's own retain/release
 // refcount and drops the connection lease when that count reaches zero.
+//
+// It also ends the query's context when the reader is done with it: at the end
+// of the stream, or when the last reference is released. The Flight SQL client
+// leaves the stream that sent the bound parameters open until its context ends,
+// so without this every query with parameters would hold a gRPC stream for as
+// long as the caller's ctx lives.
 type leasedRecordReader struct {
 	array.RecordReader
 	client *ADBCClient
+	cancel context.CancelFunc
 	refs   atomic.Int64
 }
 
-func newLeasedRecordReader(rdr array.RecordReader, client *ADBCClient) *leasedRecordReader {
-	r := &leasedRecordReader{RecordReader: rdr, client: client}
+func newLeasedRecordReader(rdr array.RecordReader, client *ADBCClient, cancel context.CancelFunc) *leasedRecordReader {
+	r := &leasedRecordReader{RecordReader: rdr, client: client, cancel: cancel}
 	r.refs.Store(1)
 	return r
+}
+
+func (r *leasedRecordReader) Next() bool {
+	if r.RecordReader.Next() {
+		return true
+	}
+	r.cancel()
+	return false
 }
 
 func (r *leasedRecordReader) Retain() {
@@ -138,6 +153,7 @@ func (r *leasedRecordReader) Retain() {
 func (r *leasedRecordReader) Release() {
 	r.RecordReader.Release()
 	if r.refs.Add(-1) == 0 {
+		r.cancel()
 		r.client.release()
 	}
 }
@@ -280,7 +296,7 @@ func (c *SpiceClient) SqlWithParams(ctx context.Context, sql string, params ...a
 		return nil, fmt.Errorf("ADBC client is not initialized and failed to initialize: %w", err)
 	}
 
-	rdr, err := c.execADBCWithBackoff(ctx, used, sql, params...)
+	rdr, cancel, err := c.execADBCWithBackoff(ctx, used, sql, params...)
 	// A Bearer key is sent as-is on every call, so reopening the connection
 	// would only resend the same rejected key: return its failure directly.
 	if err != nil && isADBCAuthError(err) && !c.useBearerAuth() {
@@ -300,7 +316,7 @@ func (c *SpiceClient) SqlWithParams(ctx context.Context, sql string, params ...a
 		}
 		// reinitADBC hands back a connection with a lease already taken for us.
 		used = fresh
-		rdr, err = c.execADBCWithBackoff(ctx, used, sql, params...)
+		rdr, cancel, err = c.execADBCWithBackoff(ctx, used, sql, params...)
 	}
 	if err != nil {
 		used.release()
@@ -309,7 +325,7 @@ func (c *SpiceClient) SqlWithParams(ctx context.Context, sql string, params ...a
 
 	// The reader goes on streaming from the connection after this returns, so
 	// the lease travels with it and is dropped when it is released.
-	return newLeasedRecordReader(rdr, used), nil
+	return newLeasedRecordReader(rdr, used, cancel), nil
 }
 
 // acquireADBC returns the current ADBC connection with a lease taken on it,
@@ -336,11 +352,14 @@ func (c *SpiceClient) acquireADBC(ctx context.Context) (*ADBCClient, error) {
 // (e.g. Unavailable / Internal) failures with the client's backoff policy.
 // Authentication failures are returned as-is (not retried here) so the caller
 // can re-establish the connection before retrying.
-func (c *SpiceClient) execADBCWithBackoff(ctx context.Context, client *ADBCClient, sql string, params ...any) (array.RecordReader, error) {
+//
+// The caller must call the returned cancel once it is done with the reader.
+func (c *SpiceClient) execADBCWithBackoff(ctx context.Context, client *ADBCClient, sql string, params ...any) (array.RecordReader, context.CancelFunc, error) {
 	var rdr array.RecordReader
+	var cancel context.CancelFunc
 	err := c.withRetries(ctx, func() error {
 		var err error
-		rdr, err = c.queryADBCWithParams(ctx, client, sql, params...)
+		rdr, cancel, err = c.queryADBCWithParams(ctx, client, sql, params...)
 		if err != nil {
 			code, ok := adbcGRPCCode(err)
 			if ok {
@@ -360,10 +379,10 @@ func (c *SpiceClient) execADBCWithBackoff(ctx context.Context, client *ADBCClien
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
-	return rdr, nil
+	return rdr, cancel, nil
 }
 
 // adbcGRPCCode returns the gRPC code behind err. The Flight SQL ADBC driver
@@ -457,16 +476,26 @@ func (c *SpiceClient) reinitADBC(ctx context.Context, stale *ADBCClient) (*ADBCC
 	return c.adbcClient, nil
 }
 
-// queryADBCWithParams executes a parameterized query using ADBC with prepare/execute pattern
-func (c *SpiceClient) queryADBCWithParams(ctx context.Context, client *ADBCClient, sql string, params ...any) (array.RecordReader, error) {
+// queryADBCWithParams executes a parameterized query using ADBC with prepare/execute pattern.
+//
+// Every stream the query opens runs under a context of its own, which the
+// returned cancel ends; it has already ended when an error is returned.
+func (c *SpiceClient) queryADBCWithParams(ctx context.Context, client *ADBCClient, sql string, params ...any) (_ array.RecordReader, _ context.CancelFunc, err error) {
 	if client == nil || client.conn == nil {
-		return nil, fmt.Errorf("ADBC connection is not initialized")
+		return nil, nil, fmt.Errorf("ADBC connection is not initialized")
 	}
+
+	ctx, cancel := context.WithCancel(ctx)
+	defer func() {
+		if err != nil {
+			cancel()
+		}
+	}()
 
 	// Create a prepared statement
 	stmt, err := client.conn.NewStatement()
 	if err != nil {
-		return nil, fmt.Errorf("error creating statement: %w", err)
+		return nil, nil, fmt.Errorf("error creating statement: %w", err)
 	}
 	defer func() {
 		if closeErr := stmt.Close(); closeErr != nil {
@@ -477,28 +506,28 @@ func (c *SpiceClient) queryADBCWithParams(ctx context.Context, client *ADBCClien
 
 	// Set the query
 	if err := stmt.SetSqlQuery(sql); err != nil {
-		return nil, fmt.Errorf("error setting SQL query: %w", err)
+		return nil, nil, fmt.Errorf("error setting SQL query: %w", err)
 	}
 
 	// Always call Prepare() for ADBC connections
 	if err := stmt.Prepare(ctx); err != nil {
-		return nil, fmt.Errorf("error preparing statement: %w", err)
+		return nil, nil, fmt.Errorf("error preparing statement: %w", err)
 	}
 
 	// Bind parameters if provided
 	if len(params) > 0 {
 		if err := c.bindParameters(client, stmt, params...); err != nil {
-			return nil, fmt.Errorf("error binding parameters: %w", err)
+			return nil, nil, fmt.Errorf("error binding parameters: %w", err)
 		}
 	}
 
 	// Execute the query
 	rdr, _, err := stmt.ExecuteQuery(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("error executing query: %w", err)
+		return nil, nil, fmt.Errorf("error executing query: %w", err)
 	}
 
-	return rdr, nil
+	return rdr, cancel, nil
 }
 
 // bindParameters binds parameters to an ADBC statement
